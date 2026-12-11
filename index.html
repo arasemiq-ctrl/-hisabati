@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="حساباتي">
+<link rel="manifest" href="manifest.json">
+<title>حساباتي</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#111827;--muted:#6b7280;--primary:#1769ff;--danger:#d92d20;--green:#079455;--border:#e5e7eb}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:calc(18px + env(safe-area-inset-top)) 18px 18px;background:#0b1220;color:#fff;position:sticky;top:0;z-index:5}
+h1{margin:0;font-size:25px}.sub{color:#aeb8ca;font-size:13px;margin-top:4px}
+main{max-width:760px;margin:auto;padding:14px 14px 90px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:15px;box-shadow:0 2px 10px #00000008}
+.stat{font-size:23px;font-weight:800;margin-top:6px}.label{color:var(--muted);font-size:13px}
+.actions{display:flex;gap:8px;margin:12px 0}.btn{border:0;border-radius:12px;padding:12px 14px;font-size:15px;font-weight:700;cursor:pointer}.primary{background:var(--primary);color:white}.secondary{background:#e9eef7;color:#172033}.danger{background:#fee4e2;color:#b42318}
+.search{width:100%;padding:13px;border:1px solid var(--border);border-radius:12px;font-size:16px;margin:10px 0}
+.customer{display:flex;align-items:center;justify-content:space-between;gap:10px}.name{font-weight:800}.small{font-size:12px;color:var(--muted)}.balance{font-weight:800;color:var(--danger)}.balance.zero{color:var(--green)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}.row:last-child{border-bottom:0}
+.modal{position:fixed;inset:0;background:#0008;display:none;align-items:flex-end;z-index:20}.modal.show{display:flex}.sheet{background:white;width:100%;max-height:92vh;overflow:auto;border-radius:22px 22px 0 0;padding:20px; padding-bottom:calc(25px + env(safe-area-inset-bottom))}
+input,select{width:100%;padding:13px;border:1px solid var(--border);border-radius:11px;font-size:16px;margin:6px 0 12px}label{font-size:13px;color:var(--muted)}
+.nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--border);padding:10px calc(12px + env(safe-area-inset-left)) calc(10px + env(safe-area-inset-bottom));display:flex;justify-content:center;z-index:10}.nav button{background:none;border:0;font-weight:700;color:var(--primary)}
+.empty{text-align:center;color:var(--muted);padding:30px}
+</style>
+</head>
+<body>
+<header><h1>حساباتي</h1><div class="sub">إدارة اشتراكات الإنترنت والديون</div></header>
+<main>
+<section class="grid">
+ <div class="card"><div class="label">الزبائن</div><div class="stat" id="count">0</div></div>
+ <div class="card"><div class="label">إجمالي الديون</div><div class="stat" id="debt">0 د.ع</div></div>
+ <div class="card"><div class="label">مستحقات هذا الشهر</div><div class="stat" id="due">0 د.ع</div></div>
+ <div class="card"><div class="label">المستلم هذا الشهر</div><div class="stat" id="paid">0 د.ع</div></div>
+</section>
+<div class="actions"><button class="btn primary" onclick="openAdd()">+ زبون جديد</button></div>
+<input class="search" id="search" placeholder="🔎 ابحث عن زبون..." oninput="renderCustomers()">
+<section id="customers"></section>
+</main>
+<div class="nav"><button onclick="exportData()">نسخة احتياطية للبيانات</button></div>
+
+<div class="modal" id="modal"><div class="sheet">
+ <div style="display:flex;justify-content:space-between;align-items:center"><h2 id="modalTitle">زبون جديد</h2><button class="btn secondary" onclick="closeModal()">إغلاق</button></div>
+ <form id="form" onsubmit="saveCustomer(event)">
+ <input type="hidden" id="cid">
+ <label>اسم الزبون</label><input id="name" required>
+ <label>رقم الهاتف</label><input id="phone" inputmode="tel" placeholder="07xxxxxxxxx">
+ <label>سعر الاشتراك الشهري (د.ع)</label><input id="monthly" type="number" min="0" value="20000" required>
+ <label>الدين السابق (د.ع)</label><input id="oldDebt" type="number" min="0" value="0">
+ <label>ملاحظات</label><input id="notes">
+ <button class="btn primary" style="width:100%;margin-top:8px">حفظ الزبون</button>
+ </form>
+ <div id="details" style="display:none"></div>
+</div></div>
+
+<script>
+const KEY='hisabati_v1';
+let customers=JSON.parse(localStorage.getItem(KEY)||'[]');
+const money=n=>new Intl.NumberFormat('ar-IQ').format(Math.round(n||0))+' د.ع';
+const save=()=>localStorage.setItem(KEY,JSON.stringify(customers));
+function monthKey(){let d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function balance(c){return (Number(c.oldDebt)||0)+(Number(c.monthly)||0)*c.months.filter(x=>!x.paid).length-(c.payments||[]).reduce((s,p)=>s+Number(p.amount||0),0)}
+function renderStats(){
+ document.getElementById('count').textContent=customers.length;
+ document.getElementById('debt').textContent=money(customers.reduce((s,c)=>s+Math.max(0,balance(c)),0));
+ document.getElementById('due').textContent=money(customers.reduce((s,c)=>s+(c.monthly||0),0));
+ let m=monthKey();document.getElementById('paid').textContent=money(customers.reduce((s,c)=>s+(c.payments||[]).filter(p=>p.month===m).reduce((a,p)=>a+Number(p.amount),0),0));
+}
+function renderCustomers(){
+ renderStats(); let q=document.getElementById('search').value.trim().toLowerCase();
+ let list=customers.filter(c=>c.name.toLowerCase().includes(q)||(c.phone||'').includes(q));
+ let el=document.getElementById('customers');
+ if(!list.length){el.innerHTML='<div class="card empty">لا يوجد زبائن بعد</div>';return}
+ el.innerHTML=list.map(c=>`<div class="card" style="margin:10px 0" onclick="openCustomer('${c.id}')">
+ <div class="customer"><div><div class="name">${esc(c.name)}</div><div class="small">${esc(c.phone||'بدون رقم')} • ${money(c.monthly)}/شهر</div></div>
+ <div class="balance ${balance(c)<=0?'zero':''}">${money(Math.max(0,balance(c)))}</div></div></div>`).join('');
+}
+function esc(s){return String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
+function openAdd(){
+ document.getElementById('form').reset();document.getElementById('cid').value='';
+ document.getElementById('monthly').value=20000;document.getElementById('oldDebt').value=0;
+ document.getElementById('modalTitle').textContent='زبون جديد';document.getElementById('form').style.display='block';document.getElementById('details').style.display='none';document.getElementById('modal').classList.add('show');
+}
+function openCustomer(id){
+ let c=customers.find(x=>x.id===id);if(!c)return;
+ document.getElementById('modalTitle').textContent=c.name;
+ document.getElementById('form').style.display='none';let d=document.getElementById('details');d.style.display='block';
+ let payments=(c.payments||[]).slice().reverse();
+ d.innerHTML=`<div class="card"><div class="label">الرصيد الحالي</div><div class="stat">${money(Math.max(0,balance(c)))}</div></div>
+ <div class="actions"><button class="btn primary" onclick="addPayment('${id}')">+ تسجيل دفعة</button><button class="btn secondary" onclick="sendWhatsApp('${id}')">واتساب</button></div>
+ <div class="row"><span>الدين السابق</span><b>${money(c.oldDebt)}</b></div>
+ <div class="row"><span>اشتراك شهري</span><b>${money(c.monthly)}</b></div>
+ <h3>الدفعات</h3>${payments.length?payments.map(p=>`<div class="row"><span>${p.date}<br><span class="small">${p.note||''}</span></span><b>${money(p.amount)}</b></div>`).join(''):'<div class="empty">لا توجد دفعات</div>'}
+ <div class="actions"><button class="btn secondary" onclick="editCustomer('${id}')">تعديل</button><button class="btn danger" onclick="deleteCustomer('${id}')">حذف</button></div>`;
+ document.getElementById('modal').classList.add('show');
+}
+function closeModal(){document.getElementById('modal').classList.remove('show')}
+function saveCustomer(e){e.preventDefault();let id=document.getElementById('cid').value;
+ let c={id:id||crypto.randomUUID(),name:document.getElementById('name').value.trim(),phone:document.getElementById('phone').value.trim(),monthly:Number(document.getElementById('monthly').value)||0,oldDebt:Number(document.getElementById('oldDebt').value)||0,notes:document.getElementById('notes').value.trim(),months:[],payments:[]};
+ if(id){let old=customers.find(x=>x.id===id);c.months=old.months||[];c.payments=old.payments||[];customers=customers.map(x=>x.id===id?c:x)}else customers.push(c);
+ save();closeModal();renderCustomers();
+}
+function editCustomer(id){let c=customers.find(x=>x.id===id);if(!c)return;document.getElementById('cid').value=id;document.getElementById('name').value=c.name;document.getElementById('phone').value=c.phone||'';document.getElementById('monthly').value=c.monthly;document.getElementById('oldDebt').value=c.oldDebt;document.getElementById('notes').value=c.notes||'';document.getElementById('modalTitle').textContent='تعديل الزبون';document.getElementById('form').style.display='block';document.getElementById('details').style.display='none'}
+function deleteCustomer(id){if(confirm('حذف هذا الزبون وكل حركاته؟')){customers=customers.filter(c=>c.id!==id);save();closeModal();renderCustomers()}}
+function addPayment(id){let c=customers.find(x=>x.id===id);let amount=prompt('المبلغ المدفوع بالدينار العراقي:');if(amount===null)return;amount=Number(amount);if(!amount||amount<0)return alert('أدخل مبلغًا صحيحًا');let note=prompt('ملاحظة (اختياري):')||'';(c.payments||=[]).push({amount,date:new Date().toLocaleDateString('ar-IQ'),month:monthKey(),note});save();openCustomer(id);renderStats()}
+function sendWhatsApp(id){let c=customers.find(x=>x.id===id);let paid=(c.payments||[]).reduce((s,p)=>s+Number(p.amount),0);let text=`السلام عليكم ${c.name}%0A%0Aكشف حساب اشتراك الإنترنت%0Aالرصيد السابق: ${money(c.oldDebt)}%0Aالاشتراك الشهري: ${money(c.monthly)}%0Aإجمالي المدفوع: ${money(paid)}%0Aالمتبقي: ${money(Math.max(0,balance(c)))}%0A%0Aشكرًا لكم 🌹`;let phone=(c.phone||'').replace(/\\D/g,'');if(phone.startsWith('0'))phone='964'+phone.slice(1);location.href=`https://wa.me/${phone}?text=${text}`}
+function exportData(){let blob=new Blob([JSON.stringify(customers,null,2)],{type:'application/json'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='حساباتي-نسخة-احتياطية.json';a.click();URL.revokeObjectURL(a.href)}
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+renderCustomers();
+</script>
+</body>
+</html>
